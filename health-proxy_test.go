@@ -24,6 +24,35 @@ import (
 	"time"
 )
 
+func TestSecretHandoffWaitsForLateWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credential")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const fixture = "synthetic-credential-for-handoff-test"
+	written := make(chan error, 1)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if err == nil {
+			defer syscall.Close(fd)
+			_, err = syscall.Write(fd, []byte(fixture+"\n"))
+		}
+		written <- err
+	}()
+
+	key, err := readSecretFIFO(path, os.Getuid(), os.Getgid())
+	if writeErr := <-written; writeErr != nil {
+		t.Fatalf("delayed writer failed: %v", writeErr)
+	}
+	if err != nil || key != fixture {
+		t.Fatalf("handoff failed: %v", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("consumed credential FIFO still exists")
+	}
+}
+
 func TestCandidateVersionMatchesOfficialBuildFormats(t *testing.T) {
 	for _, tc := range []struct {
 		output string
@@ -159,6 +188,21 @@ func TestStrictTarExtraction(t *testing.T) {
 		if _, err := extractBinary(archive); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
+	}
+}
+
+func TestArchiveAcceptsStableAMD64BinarySize(t *testing.T) {
+	// Exact executable size from the immutable v8.1.20 linux/amd64 image.
+	const size = 86174144
+	body := make([]byte, size)
+	body[size-1] = 'x'
+	archive := tarFixture(t,
+		[]*tar.Header{{Name: expectedBinaryName, Typeflag: tar.TypeReg, Mode: 0755, Size: size}},
+		[][]byte{body},
+	)
+	binary, err := extractBinary(archive)
+	if err != nil || len(binary) != size || binary[size-1] != 'x' {
+		t.Fatalf("stable-sized binary extraction failed: size=%d err=%v", len(binary), err)
 	}
 }
 

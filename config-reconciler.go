@@ -65,17 +65,21 @@ func readSecretFIFO(path string, uid, gid int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	if err := os.Remove(path); err != nil {
-		return "", err
-	}
+	defer syscall.Close(fd)
+
+	// A nonblocking reader can open before the writer. Keep the path
+	// available until data proves that the writer has opened the FIFO.
 	deadline := time.Now().Add(5 * time.Second)
 	data := make([]byte, 0, 257)
 	buffer := make([]byte, 64)
 	for time.Now().Before(deadline) {
-		count, readErr := file.Read(buffer)
+		count, readErr := syscall.Read(fd, buffer)
 		if count > 0 {
+			if len(data) == 0 {
+				if err := os.Remove(path); err != nil {
+					return "", err
+				}
+			}
 			data = append(data, buffer[:count]...)
 			if len(data) > 256 {
 				return "", errors.New("secret handoff too large")
@@ -84,7 +88,7 @@ func readSecretFIFO(path string, uid, gid int) (string, error) {
 				break
 			}
 		}
-		if readErr != nil && !errors.Is(readErr, syscall.EAGAIN) && !errors.Is(readErr, io.EOF) {
+		if readErr != nil && readErr != syscall.EAGAIN && readErr != syscall.EINTR {
 			return "", readErr
 		}
 		time.Sleep(10 * time.Millisecond)

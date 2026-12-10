@@ -40,7 +40,7 @@ const (
 	maxMetadataBytes   = 2 << 20
 	maxChecksumsBytes  = 128 << 10
 	maxArchiveBytes    = 96 << 20
-	maxBinaryBytes     = 80 << 20
+	maxBinaryBytes     = 96 << 20
 	maxArchiveEntries  = 8
 	probePort          = 18318
 	probeTimeout       = 20 * time.Second
@@ -434,17 +434,21 @@ func readSecretFIFO(path string, uid, gid int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	if err := os.Remove(path); err != nil {
-		return "", err
-	}
+	defer syscall.Close(fd)
+
+	// A nonblocking reader can open before the writer. Keep the path
+	// available until data proves that the writer has opened the FIFO.
 	deadline := time.Now().Add(5 * time.Second)
 	data := make([]byte, 0, 257)
 	buffer := make([]byte, 64)
 	for time.Now().Before(deadline) {
-		count, readErr := file.Read(buffer)
+		count, readErr := syscall.Read(fd, buffer)
 		if count > 0 {
+			if len(data) == 0 {
+				if err := os.Remove(path); err != nil {
+					return "", err
+				}
+			}
 			data = append(data, buffer[:count]...)
 			if len(data) > 256 {
 				return "", errors.New("secret handoff too large")
@@ -453,7 +457,7 @@ func readSecretFIFO(path string, uid, gid int) (string, error) {
 				break
 			}
 		}
-		if readErr != nil && !errors.Is(readErr, syscall.EAGAIN) && !errors.Is(readErr, io.EOF) {
+		if readErr != nil && readErr != syscall.EAGAIN && readErr != syscall.EINTR {
 			return "", readErr
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -514,8 +518,11 @@ func fileSHA(path string) (string, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || info.Size() <= 0 || info.Size() > maxBinaryBytes || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("invalid binary")
+	}
+	if info.Size() <= 0 || info.Size() > maxBinaryBytes {
+		return "", fmt.Errorf("binary size %d outside allowed range 1..%d", info.Size(), maxBinaryBytes)
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
@@ -688,8 +695,11 @@ func atomicCopyFile(src, dst string, mode os.FileMode, limit int64) error {
 	}
 	defer in.Close()
 	info, err := in.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
-		return errors.New("copy source outside bounds")
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("invalid copy source")
+	}
+	if info.Size() <= 0 || info.Size() > limit {
+		return fmt.Errorf("binary size %d outside allowed range 1..%d", info.Size(), limit)
 	}
 	dir := filepath.Dir(dst)
 	tmpName := filepath.Join(dir, "."+filepath.Base(dst)+".tmp")
@@ -1382,8 +1392,8 @@ func extractBinary(archive []byte) ([]byte, error) {
 			if header.Size <= 0 || header.Mode&0111 == 0 || binary != nil {
 				return nil, errors.New("binary entry rejected")
 			}
-			binary, err = io.ReadAll(io.LimitReader(tr, maxBinaryBytes+1))
-			if err != nil || int64(len(binary)) != header.Size {
+			binary = make([]byte, int(header.Size))
+			if _, err := io.ReadFull(tr, binary); err != nil {
 				return nil, errors.New("binary extraction failed")
 			}
 		}
