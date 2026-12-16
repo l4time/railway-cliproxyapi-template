@@ -10,24 +10,37 @@ printf '%s\n' "$image" | grep -Eq \
 error_file=$(mktemp)
 trap 'unlink "$error_file" >/dev/null 2>&1 || true' EXIT INT TERM
 
-set +e
-docker buildx imagetools inspect "$image" --raw > "$output" 2> "$error_file"
-status=$?
-set -e
-if [ "$status" -eq 0 ]; then
-  [ -s "$output" ] || {
-    printf '%s\n' 'image manifest inspection returned an empty manifest' >&2
-    exit 1
-  }
-  printf '%s\n' 'ready'
-  exit 0
-fi
+for delay in 5 15 0; do
+  if docker buildx imagetools inspect "$image" --raw > "$output" 2> "$error_file"; then
+    [ -s "$output" ] || {
+      printf '%s\n' 'image manifest inspection returned an empty manifest' >&2
+      exit 1
+    }
+    printf '%s\n' 'ready'
+    exit 0
+  else
+    status=$?
+  fi
 
-error=$(cat "$error_file")
-printf '%s\n' "$error" >&2
-if [ "$error" = "ERROR: ${image}: not found" ]; then
   : > "$output"
-  printf '%s\n' 'defer:image-not-ready'
-  exit 0
-fi
-exit "$status"
+  error=$(cat "$error_file")
+  if [ "$error" = "ERROR: ${image}: not found" ]; then
+    printf '%s\n' "$error" >&2
+    printf '%s\n' 'defer:image-not-ready'
+    exit 0
+  fi
+
+  if ! printf '%s\n' "$error" | grep -Eq \
+    '^ERROR: failed to authorize: failed to fetch (oauth|anonymous) token: unexpected status from (GET|POST) request to https://auth\.docker\.io/token(\?[^[:space:]]*)?: 429 Too Many Requests$'; then
+    printf '%s\n' "$error" >&2
+    exit "$status"
+  fi
+
+  if [ "$delay" -eq 0 ]; then
+    printf '%s\n' 'Docker Hub token service remained rate limited after three attempts' >&2
+    printf '%s\n' 'defer:image-rate-limited'
+    exit 0
+  fi
+  printf 'Docker Hub token service rate limited, retrying in %s seconds\n' "$delay" >&2
+  sleep "$delay"
+done

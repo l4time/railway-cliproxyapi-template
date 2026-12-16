@@ -78,7 +78,7 @@ jobs:
           trap 'rm -f "$raw_manifest"' EXIT
           image_ref="${IMAGE_REPOSITORY}:${tag}"
           inspect_decision=$(sh scripts/inspect_image_manifest.sh "$image_ref" "$raw_manifest")
-          if [[ "$inspect_decision" == "defer:image-not-ready" ]]; then
+          if [[ "$inspect_decision" == "defer:image-not-ready" || "$inspect_decision" == "defer:image-rate-limited" ]]; then
             echo "release-controller decision=${inspect_decision} candidate=${tag} image=${image_ref}"
             {
               echo "### Stable upstream release controller"

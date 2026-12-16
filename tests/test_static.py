@@ -125,6 +125,7 @@ class StaticContractTests(unittest.TestCase):
             'inspect_decision=$(sh scripts/inspect_image_manifest.sh', workflow
         )
         self.assertIn('defer:image-not-ready', workflow)
+        self.assertIn('defer:image-rate-limited', workflow)
         self.assertIn('[[ "$inspect_decision" == "ready" ]]', workflow)
         self.assertIn(
             "if: success() && steps.prepare.outputs.changed == 'true'", workflow
