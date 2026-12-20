@@ -3,15 +3,15 @@
   "upstreamRepository": "router-for-me/CLIProxyAPI",
   "imageRepository": "eceasy/cli-proxy-api",
   "current": {
+    "tag": "v8.1.32",
+    "digest": "sha256:647e57c4922bcb734444d6f384241ef2d58e4efef8d0876106dd2b9332033c91",
+    "publishedAt": "2026-12-19T20:34:44Z",
+    "promotedAt": "2026-12-20T12:19:52Z"
+  },
+  "prior": {
     "tag": "v8.1.31",
     "digest": "sha256:27cdb192e540f4886da2835cdb13c308f64e2f5b01e5b168a7c0cfbd4482c8aa",
     "publishedAt": "2026-12-17T17:58:33Z",
     "promotedAt": "2026-12-18T12:48:34Z"
-  },
-  "prior": {
-    "tag": "v8.1.29",
-    "digest": "sha256:7cda7d890f8b72c0502779ebb51579940075baeec4de7aeae5d4458a6c6d2402",
-    "publishedAt": "2026-12-16T13:48:53Z",
-    "promotedAt": "2026-12-17T05:54:31Z"
   }
 }
